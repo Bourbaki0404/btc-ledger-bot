@@ -1,6 +1,6 @@
 """
 Synchronized Donchian-Breakout & Risk-Parity Cross-Sectional Leader Strategy
-for btc-ledger/v1 (v2).
+for btc-ledger/v1 (v3).
 
 Standard library only (Python 3.13). 100% deterministic, zero external I/O,
 100% asset-symmetric (no asset-name hardcoding).
@@ -56,15 +56,20 @@ LEADER_TILT = 1.10        # Mild tilt toward #1 cross-sectional leader
 MAX_SINGLE_PCT = 58       # Max single-asset allocation in broad mode (%)
 SOLO_BASE_PCT = 46        # Base allocation in solo-leader mode (scaled by inverse vol)
 
-# Asymmetric drawdown-protection exits
+# Asymmetric drawdown-protection & parabolic profit-lock exits
+PARA_GAIN = 0.045         # +4.5% unrealized gain threshold for parabolic profit-lock
+PARA_RS = 0.050           # +5.0% 3h surge threshold indicating parabolic extension
+PARA_REV_Z = 1.2          # -1.2 sigma reversal bar triggers parabolic profit-lock
+PARA_TRAIL = 0.015        # 1.5% tight pullback trail during parabolic extension
 SHOCK_RET = 0.024         # -2.4% single-bar crash threshold
 SHOCK_Z = 3.8             # -3.8 sigma single-bar crash threshold
 HARD_STOP = 0.017         # -1.7% hard stop-loss from entry
-MIN_TRAIL = 0.026         # 2.6% minimum trailing stop from peak
-MAX_TRAIL = 0.042         # 4.2% maximum trailing stop from peak
-TRAIL_VOL_MULT = 3.2      # Volatility multiplier for Chandelier trailing stop
-EMA_EXIT_BUF = 0.003      # 0.3% buffer below slow EMA for trend-break exit
+MIN_TRAIL = 0.030         # 3.0% minimum trailing stop from peak (lets winners run)
+MAX_TRAIL = 0.048         # 4.8% maximum trailing stop from peak
+TRAIL_VOL_MULT = 3.6      # Volatility multiplier for Chandelier trailing stop
+EMA_EXIT_BUF = 0.005      # 0.5% buffer below slow EMA for trend-break exit
 COOLDOWN_BARS = 18        # 4.5h cooldown after a losing exit
+PROFIT_COOL_BARS = 2      # 30m pause after a parabolic profit-lock exit
 
 
 class SyncDonchianLeaderBot:
@@ -92,6 +97,7 @@ class SyncDonchianLeaderBot:
         self.peak_price = {}
         self.bars_held = {}
         self.cooldown_until = {}
+        self.profit_cool_until = {}
         self.peak_equity = SCALE
         self.broad_latch_until = -1
 
@@ -132,10 +138,11 @@ class SyncDonchianLeaderBot:
                             self.btc += proceeds
                             if self.pos[a] == 0:
                                 ep = self.entry_price.get(a, op)
+                                n_bars = len(self.closes.get(a, []))
                                 if op < ep * 0.999:
-                                    self.cooldown_until[a] = (
-                                        len(self.closes.get(a, [])) + COOLDOWN_BARS
-                                    )
+                                    self.cooldown_until[a] = n_bars + COOLDOWN_BARS
+                                else:
+                                    self.profit_cool_until[a] = n_bars + PROFIT_COOL_BARS
                                 self.entry_price.pop(a, None)
                                 self.peak_price.pop(a, None)
                                 self.bars_held.pop(a, None)
@@ -388,10 +395,15 @@ class SyncDonchianLeaderBot:
                 min(MAX_TRAIL, TRAIL_VOL_MULT * st["vol"] * 2.0),
             )
             if gain >= 0.045:
-                trail = max(MIN_TRAIL * 0.85, trail * 0.85)
+                trail = max(MIN_TRAIL * 0.82, trail * 0.82)
             if gain >= 0.080:
-                trail = max(MIN_TRAIL * 0.72, trail * 0.72)
+                trail = max(MIN_TRAIL * 0.68, trail * 0.68)
 
+            para_exit = (
+                gain >= PARA_GAIN
+                and st["r_s"] >= PARA_RS
+                and (st["r_1"] <= -PARA_REV_Z * st["vol"] or dd_pk >= PARA_TRAIL)
+            )
             shock_exit = st["r_1"] <= -SHOCK_RET and st["z_1"] <= -SHOCK_Z
             hard_stop = gain <= -HARD_STOP
             trail_exit = dd_pk >= trail
@@ -400,7 +412,7 @@ class SyncDonchianLeaderBot:
                 and st["ema_f"] < st["ema_s"] * (1.0 - EMA_EXIT_BUF)
                 and dd_pk > 0.008
             )
-            if shock_exit or hard_stop or trail_exit or trend_exit:
+            if para_exit or shock_exit or hard_stop or trail_exit or trend_exit:
                 return self._emit_sell(a, 100, cl, t)
             return HOLD
 
@@ -408,6 +420,8 @@ class SyncDonchianLeaderBot:
         if elapsed_steps >= 280 or st["n"] < MIN_BARS:
             return HOLD
         if st["n"] < self.cooldown_until.get(a, 0):
+            return HOLD
+        if st["n"] < self.profit_cool_until.get(a, 0):
             return HOLD
 
         ranked = sorted(all_stats.items(), key=lambda kv: kv[1]["score"], reverse=True)

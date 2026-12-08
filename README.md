@@ -22,6 +22,7 @@ node cli/makefun.mjs grade-local --kit . --bot /path/to/repo --driver process
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `baselines/momentum-python` | 620,892,344,722 | 787,967,223,127 | 21.20% | 440 | 3 |
 | v1 (`RegimeBasketBot`) | 1,024,002,249,735 | 1,042,701,289,894 | 1.79% | 3 | 0 |
-| **v2 (`SyncDonchianLeaderBot`)** | **1,038,540,690,128** | **1,062,933,718,952** | **2.29%** | **2** | **0** |
+| v2 (`SyncDonchianLeaderBot`) | 1,038,540,690,128 | 1,062,933,718,952 | 2.29% | 2 | 0 |
+| **v3 (`SyncDonchianLeaderBot` + Parabolic Lock)** | **1,038,842,466,355** | **1,057,495,314,089** | **1.76%** | **3** | **0** |
 
 *(Exact values verified via `makefun grade-local` with byte-for-byte L1 determinism.)*
